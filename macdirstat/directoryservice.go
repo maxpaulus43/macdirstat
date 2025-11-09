@@ -97,9 +97,6 @@ func buildTreeConcurrent(currNode *Node, pool *workerPool) {
 			childNode.Size = Size(stat.Size())
 		}
 	}
-
-	// Calculate total size of directories after all files are processed
-	// This will be done in a separate pass after all scanning is complete
 }
 
 // sortTree sorts the entire tree after it's been built

@@ -1,8 +1,6 @@
 import { DirectoryService } from "./bindings/changeme";
 
-const resultElement = document.getElementById('result');
 const directoryElement = document.getElementById('directory');
-const timeElement = document.getElementById('time');
 
 // Global state for selections
 let currentSelectedPath = null;

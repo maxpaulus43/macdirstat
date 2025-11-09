@@ -26,7 +26,6 @@ func NewWorkerPool(numWorkers int) *workerPool {
 func (p *workerPool) worker() {
 	for task := range p.taskQueue {
 		task()
-		p.wg.Done()
 	}
 }
 
@@ -34,7 +33,10 @@ func (p *workerPool) worker() {
 func (p *workerPool) submit(task func()) {
 	p.wg.Add(1)
 	go func() { // this goroutine is non-blocking, we can submit as many tasks as we want with no fear of deadlock
-		p.taskQueue <- task
+		p.taskQueue <- (func() {
+			defer p.wg.Done()
+			task()
+		})
 	}()
 }
 
