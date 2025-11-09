@@ -3,32 +3,13 @@
 
 <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/wails.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="stylesheet" href="/style.css" />
-    <title>Wails App</title>
+    <title>MacDirStat</title>
 </head>
 
 <body>
-    <div class="container">
-        <div class="card">
-            <button class="btn" onclick="walkDirectory()">Scan</button>
-            <div id="visualization-container" style="display: none;">
-                <div id="directory-panel">
-                    <h3>Directory Tree</h3>
-                    <div id="directory"></div>
-                </div>
-                <div id="treemap-panel">
-                    <h3>Treemap</h3>
-                    <canvas id="treemap" width="800" height="600"></canvas>
-                </div>
-            </div>
-            <div id="tooltip"
-                style="position: absolute; display: none; background: rgba(0,0,0,0.8); color: white; padding: 5px 10px; border-radius: 3px; font-size: 12px; pointer-events: none;">
-            </div>
-        </div>
-    </div>
-    <script type="module" src="/main.js"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
 </body>
 
 </html>

@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+/* Custom font face */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  src: local(""), url("../public/Inter-Medium.ttf") format("truetype");
+}
+
+/* Root styles */
+:root {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto",
+    "Oxygen", "Ubuntu", "Cantarell", "Fira Sans", "Droid Sans", "Helvetica Neue",
+    sans-serif;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  color-scheme: light dark;
+  color: rgba(255, 255, 255, 0.87);
+  background-color: rgba(27, 38, 54, 1);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+}
+
+body {
+  margin: 0;
+  display: flex;
+  place-items: center;
+  place-content: center;
+  min-width: 320px;
+  min-height: 100vh;
+}
+
+/* Light mode overrides */
+@media (prefers-color-scheme: light) {
+  :root {
+    color: #213547;
+    background-color: #ffffff;
+  }
+}
+
+/* Directory tree styles - these use dynamic DOM manipulation */
+.directory-tree {
+  list-style: none;
+  padding-left: 0;
+  margin: 0;
+}
+
+.directory-tree ul {
+  list-style: none;
+  padding-left: 20px;
+  margin: 0;
+}
+
+.tree-item {
+  padding: 4px 8px;
+  margin: 2px 0;
+  cursor: pointer;
+  border-radius: 3px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  transition: background-color 0.2s;
+}
+
+.tree-item:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.tree-item-selected {
+  background-color: rgba(100, 108, 255, 0.3) !important;
+  font-weight: bold;
+}
+
+.tree-item-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-item-size {
+  margin-left: 10px;
+  font-size: 0.85em;
+  opacity: 0.7;
+  white-space: nowrap;
+}
+
+.tree-folder::before {
+  content: "📁 ";
+}
+
+.tree-file::before {
+  content: "📄 ";
+}
+
+.tree-toggle {
+  cursor: pointer;
+  user-select: none;
+  display: inline-block;
+  width: 16px;
+  margin-right: 4px;
+}
+
+.tree-collapsed > ul {
+  display: none;
+}
+
+.tree-expanded > ul {
+  display: block;
+}
