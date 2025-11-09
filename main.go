@@ -5,43 +5,133 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 )
 
+type DirectoryService struct {
+}
+
 func main() {
-	cwd, _ := os.Getwd()
-	dir := cwd + "/macdirstat"
-	walkPath(dir)
+	ds := DirectoryService{}
+	root := ds.WalkDirectory()
+	fmt.Println(root)
 }
-func walkPath(path string) {
-	root := &node{path: path, size: 0, children: []*node{}}
-	buildTreeDfs(path, root)
-	fmt.Print(root)
-}
-func buildTreeDfs(path string, currNode *node) Size {
-	childFiles, err := os.ReadDir(path)
+
+func (ds *DirectoryService) WalkDirectory() *Node {
+	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		panic(err)
 	}
+	dir := filepath.Join(homeDir, "c")
+	root := walkPath(dir)
+	return root
+}
+
+func walkPath(path string) *Node {
+	root := &Node{Path: path, Size: 0, Children: []*Node{}}
+
+	buildTreeConcurrent(path, root)
+
+	// Sort the entire tree after building
+	sortTree(root)
+
+	return root
+}
+
+func buildTreeConcurrent(path string, currNode *Node) Size {
+	childFiles, err := os.ReadDir(path)
+	if err != nil {
+		// Handle error gracefully instead of panicking
+		return 0
+	}
+
+	// Pre-allocate children slice if we know the size
+	currNode.Children = make([]*Node, 0, len(childFiles))
+
+	// Separate directories and files
+	var dirs []struct {
+		node *Node
+		path string
+	}
+	var totalSize Size
+
 	for _, file := range childFiles {
 		childPath := filepath.Join(path, file.Name())
-		childNode := &node{path: childPath, size: 0, children: []*node{}}
-		currNode.children = append(currNode.children, childNode)
+		childNode := &Node{Path: childPath, Size: 0, Children: []*Node{}}
+		currNode.Children = append(currNode.Children, childNode)
+
 		if file.IsDir() {
-			currNode.size += buildTreeDfs(childPath, childNode)
+			dirs = append(dirs, struct {
+				node *Node
+				path string
+			}{childNode, childPath})
 		} else {
+			// Process files synchronously
 			stat, err := os.Lstat(childPath)
 			if err != nil {
-				panic(err)
+				continue
 			}
 			if file.Type() == fs.ModeSymlink {
 				continue
 			}
-			childNode.size = Size(stat.Size())
-			currNode.size += childNode.size
+			childNode.Size = Size(stat.Size())
+			totalSize += childNode.Size
 		}
 	}
-	return currNode.size
+
+	// Process directories with limited concurrency
+	if len(dirs) > 0 {
+		maxWorkers := runtime.NumCPU() * 2
+		semaphore := make(chan struct{}, maxWorkers)
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+
+		for _, dir := range dirs {
+			wg.Add(1)
+			semaphore <- struct{}{} // Acquire before spawning
+
+			go func(node *Node, p string) {
+				defer wg.Done()
+				defer func() { <-semaphore }() // Release after completion
+
+				size := buildTreeConcurrent(p, node)
+
+				mu.Lock()
+				totalSize += size
+				mu.Unlock()
+			}(dir.node, dir.path)
+		}
+
+		wg.Wait()
+	}
+
+	currNode.Size = totalSize
+	return currNode.Size
+}
+
+// sortTree sorts the entire tree after it's been built
+func sortTree(node *Node) {
+	if len(node.Children) == 0 {
+		return
+	}
+
+	// Sort children by size (largest first)
+	slices.SortFunc(node.Children, func(a *Node, b *Node) int {
+		return int(b.Size - a.Size)
+	})
+
+	// Recursively sort all children
+	for _, child := range node.Children {
+		sortTree(child)
+	}
+}
+
+// Legacy function kept for compatibility (now calls concurrent version)
+func buildTreeDfs(path string, currNode *Node) Size {
+	return buildTreeConcurrent(path, currNode)
 }
 
 type Size int64
@@ -60,56 +150,24 @@ func (s Size) String() string {
 	}
 }
 
-type node struct {
-	size     Size
-	path     string
-	children []*node
+type Node struct {
+	Size     Size
+	Path     string
+	Children []*Node
 }
 
-func (n *node) String() string {
+func (n *Node) String() string {
 	return buildNodeString(n, 0)
 }
-func buildNodeString(n *node, level int) string {
+func buildNodeString(n *Node, level int) string {
 	builder := strings.Builder{}
 	indent := ""
 	for range level {
 		indent += "    "
 	}
-	builder.WriteString(fmt.Sprintf("%v%v %v\n", indent, n.path, n.size))
-	for _, child := range n.children {
+	builder.WriteString(fmt.Sprintf("%v%v %v\n", indent, n.Path, n.Size))
+	for _, child := range n.Children {
 		builder.WriteString(buildNodeString(child, level+1))
 	}
 	return builder.String()
 }
-
-// type stack struct {
-// 	elements []node
-// }
-
-// func (s *stack) isEmpty() bool {
-// 	return len(s.elements) == 0
-// }
-// func (s *stack) push(element node) {
-// 	s.elements = append(s.elements, element)
-// }
-// func (s *stack) pop() node {
-// 	element := s.elements[len(s.elements)-1]
-// 	s.elements = s.elements[:len(s.elements)-1]
-// 	return element
-// }
-
-// type queue[T any] struct {
-// 	elements []T
-// }
-
-// func (q *queue[T]) isEmpty() bool {
-// 	return len(q.elements) == 0
-// }
-// func (q *queue[T]) enqueue(element T) {
-// 	q.elements = append(q.elements, element)
-// }
-// func (q *queue[T]) dequeue() T {
-// 	element := q.elements[0]
-// 	q.elements = q.elements[1:]
-// 	return element
-// }
