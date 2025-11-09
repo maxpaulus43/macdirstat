@@ -14,6 +14,53 @@ import (
 type DirectoryService struct {
 }
 
+// workerPool manages a fixed number of worker goroutines
+type workerPool struct {
+	taskQueue chan func()
+	wg        sync.WaitGroup
+	semaphore chan struct{}
+}
+
+// newWorkerPool creates a new worker pool with the specified number of workers
+func newWorkerPool(numWorkers int) *workerPool {
+	pool := &workerPool{
+		taskQueue: make(chan func()),
+		semaphore: make(chan struct{}, numWorkers),
+	}
+
+	// Start worker goroutines
+	for i := 0; i < numWorkers; i++ {
+		go pool.worker()
+	}
+
+	return pool
+}
+
+// worker processes tasks from the queue
+func (p *workerPool) worker() {
+	for task := range p.taskQueue {
+		task()
+	}
+}
+
+// submit adds a task to the worker pool (non-blocking with goroutine)
+func (p *workerPool) submit(task func()) {
+	p.wg.Add(1)
+	go func() {
+		p.taskQueue <- task
+	}()
+}
+
+// wait blocks until all submitted tasks are complete
+func (p *workerPool) wait() {
+	p.wg.Wait()
+}
+
+// shutdown closes the task queue and waits for workers to finish
+func (p *workerPool) shutdown() {
+	close(p.taskQueue)
+}
+
 func main() {
 	ds := DirectoryService{}
 	root := ds.WalkDirectory()
@@ -25,7 +72,7 @@ func (ds *DirectoryService) WalkDirectory() *Node {
 	if err != nil {
 		panic(err)
 	}
-	dir := filepath.Join(homeDir, "c")
+	dir := filepath.Join(homeDir)
 	root := walkPath(dir)
 	return root
 }
@@ -33,7 +80,21 @@ func (ds *DirectoryService) WalkDirectory() *Node {
 func walkPath(path string) *Node {
 	root := &Node{Path: path, Size: 0, Children: []*Node{}}
 
-	buildTreeConcurrent(path, root)
+	// Create a global worker pool with a fixed number of workers
+	numWorkers := runtime.NumCPU()
+	pool := newWorkerPool(numWorkers)
+
+	// Start the initial scan
+	pool.wg.Add(1)
+	buildTreeConcurrent(path, root, pool)
+	pool.wg.Done()
+
+	// Wait for all tasks to complete
+	pool.wait()
+	pool.shutdown()
+
+	// Calculate sizes bottom-up after all scanning is complete
+	calculateSizes(root)
 
 	// Sort the entire tree after building
 	sortTree(root)
@@ -41,22 +102,31 @@ func walkPath(path string) *Node {
 	return root
 }
 
-func buildTreeConcurrent(path string, currNode *Node) Size {
+// calculateSizes computes directory sizes bottom-up after scanning
+func calculateSizes(node *Node) Size {
+	var total Size = node.Size // Start with file size
+
+	for _, child := range node.Children {
+		total += calculateSizes(child)
+	}
+
+	node.Size = total
+	return total
+}
+
+func buildTreeConcurrent(path string, currNode *Node, pool *workerPool) {
 	childFiles, err := os.ReadDir(path)
 	if err != nil {
 		// Handle error gracefully instead of panicking
-		return 0
+		return
 	}
 
 	// Pre-allocate children slice if we know the size
 	currNode.Children = make([]*Node, 0, len(childFiles))
 
 	// Separate directories and files
-	var dirs []struct {
-		node *Node
-		path string
-	}
-	var totalSize Size
+	var dirs []*Node
+	var fileSize Size
 
 	for _, file := range childFiles {
 		childPath := filepath.Join(path, file.Name())
@@ -64,10 +134,7 @@ func buildTreeConcurrent(path string, currNode *Node) Size {
 		currNode.Children = append(currNode.Children, childNode)
 
 		if file.IsDir() {
-			dirs = append(dirs, struct {
-				node *Node
-				path string
-			}{childNode, childPath})
+			dirs = append(dirs, childNode)
 		} else {
 			// Process files synchronously
 			stat, err := os.Lstat(childPath)
@@ -78,38 +145,22 @@ func buildTreeConcurrent(path string, currNode *Node) Size {
 				continue
 			}
 			childNode.Size = Size(stat.Size())
-			totalSize += childNode.Size
+			fileSize += childNode.Size
 		}
 	}
 
-	// Process directories with limited concurrency
-	if len(dirs) > 0 {
-		maxWorkers := runtime.NumCPU() * 2
-		semaphore := make(chan struct{}, maxWorkers)
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-
-		for _, dir := range dirs {
-			wg.Add(1)
-			semaphore <- struct{}{} // Acquire before spawning
-
-			go func(node *Node, p string) {
-				defer wg.Done()
-				defer func() { <-semaphore }() // Release after completion
-
-				size := buildTreeConcurrent(p, node)
-
-				mu.Lock()
-				totalSize += size
-				mu.Unlock()
-			}(dir.node, dir.path)
-		}
-
-		wg.Wait()
+	// Submit directory processing tasks to the pool
+	for _, dir := range dirs {
+		node := dir
+		pool.submit(func() {
+			defer pool.wg.Done()
+			buildTreeConcurrent(node.Path, node, pool)
+		})
 	}
 
-	currNode.Size = totalSize
-	return currNode.Size
+	// Calculate total size after all children are processed
+	// This will be done in a separate pass after all scanning is complete
+	currNode.Size = fileSize
 }
 
 // sortTree sorts the entire tree after it's been built
@@ -131,7 +182,18 @@ func sortTree(node *Node) {
 
 // Legacy function kept for compatibility (now calls concurrent version)
 func buildTreeDfs(path string, currNode *Node) Size {
-	return buildTreeConcurrent(path, currNode)
+	// Create a temporary worker pool for legacy calls
+	numWorkers := runtime.NumCPU()
+	pool := newWorkerPool(numWorkers)
+
+	pool.wg.Add(1)
+	buildTreeConcurrent(path, currNode, pool)
+	pool.wg.Done()
+
+	pool.wait()
+	pool.shutdown()
+
+	return calculateSizes(currNode)
 }
 
 type Size int64

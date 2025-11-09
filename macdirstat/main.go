@@ -37,7 +37,7 @@ func main() {
 		},
 	})
 
-	app.RegisterService(application.NewService(&DirectoryService{app}))
+	app.RegisterService(application.NewService(&DirectoryService{}))
 
 	// Create a new window with the necessary options.
 	// 'Title' is the title of the window.

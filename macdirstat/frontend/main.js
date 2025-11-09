@@ -579,10 +579,15 @@ function expandParentFolders(element) {
     }
 }
 
-function formatSize(bytes) {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1000;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return Math.round((bytes / Math.pow(k, i)) * 100) / 100 + ' ' + sizes[i];
+function formatSize(s) {
+    const oneByte = 1000;
+    if (s < oneByte) {
+        return `${s.toFixed(0)}B`
+    } else if (s < oneByte * oneByte) {
+        return `${(s / oneByte).toFixed(0)}KB`
+    } else if (s < oneByte * oneByte * oneByte) {
+        return `${(s / oneByte / oneByte).toFixed(1)}MB`
+    } else {
+        return `${(s / oneByte / oneByte / oneByte).toFixed(2)}GB`
+    }
 }

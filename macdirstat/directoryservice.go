@@ -8,14 +8,10 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
-
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type DirectoryService struct {
 	// We can add state here if needed
-	app *application.App
 }
 
 type Size int64
@@ -31,15 +27,29 @@ func (ds *DirectoryService) WalkDirectory() *Node {
 	if err != nil {
 		panic(err)
 	}
-	dir := filepath.Join(homeDir)
-	root := walkPath(dir, ds.app)
+	dir := filepath.Join(homeDir, "c")
+	root := walkPath(dir)
 	return root
 }
 
-func walkPath(path string, app *application.App) *Node {
+func walkPath(path string) *Node {
 	root := &Node{Path: path, Size: 0, Children: []*Node{}}
 
-	buildTreeConcurrent(path, root, app)
+	// Create a global worker pool with a fixed number of workers
+	numWorkers := runtime.NumCPU()
+	pool := NewWorkerPool(numWorkers)
+
+	// Start the initial scan
+	pool.submit(func() {
+		buildTreeConcurrent(root, pool)
+	})
+
+	// Wait for all tasks to complete
+	pool.wait()
+	pool.shutdown()
+
+	// Calculate sizes bottom-up after all scanning is complete
+	calculateSizes(root)
 
 	// Sort the entire tree after building
 	sortTree(root)
@@ -47,75 +57,49 @@ func walkPath(path string, app *application.App) *Node {
 	return root
 }
 
-func buildTreeConcurrent(path string, currNode *Node, app *application.App) Size {
-	childFiles, err := os.ReadDir(path)
+// calculateSizes computes directory sizes bottom-up after scanning
+func calculateSizes(node *Node) Size {
+	var total Size = node.Size // Start with file size
+
+	for _, child := range node.Children {
+		total += calculateSizes(child)
+	}
+
+	node.Size = total
+	return total
+}
+
+func buildTreeConcurrent(currNode *Node, pool *workerPool) {
+	childFiles, err := os.ReadDir(currNode.Path)
 	if err != nil {
 		// Handle error gracefully instead of panicking
-		return 0
+		return
 	}
 
 	// Pre-allocate children slice if we know the size
 	currNode.Children = make([]*Node, 0, len(childFiles))
 
-	// Separate directories and files
-	var dirs []struct {
-		node *Node
-		path string
-	}
-	var totalSize Size
-
 	for _, file := range childFiles {
-		childPath := filepath.Join(path, file.Name())
+		childPath := filepath.Join(currNode.Path, file.Name())
 		childNode := &Node{Path: childPath, Size: 0, Children: []*Node{}}
 		currNode.Children = append(currNode.Children, childNode)
 
 		if file.IsDir() {
-			dirs = append(dirs, struct {
-				node *Node
-				path string
-			}{childNode, childPath})
+			pool.submit(func() {
+				buildTreeConcurrent(childNode, pool)
+			})
 		} else {
 			// Process files synchronously
 			stat, err := os.Lstat(childPath)
-			if err != nil {
-				continue
-			}
-			if file.Type() == fs.ModeSymlink {
+			if err != nil || file.Type() == fs.ModeSymlink {
 				continue
 			}
 			childNode.Size = Size(stat.Size())
-			totalSize += childNode.Size
 		}
 	}
 
-	// Process directories with limited concurrency
-	if len(dirs) > 0 {
-		maxWorkers := runtime.NumCPU() * 2
-		semaphore := make(chan struct{}, maxWorkers)
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-
-		for _, dir := range dirs {
-			wg.Add(1)
-			semaphore <- struct{}{} // Acquire before spawning
-
-			go func(node *Node, p string) {
-				defer wg.Done()
-				defer func() { <-semaphore }() // Release after completion
-
-				size := buildTreeConcurrent(p, node, app)
-
-				mu.Lock()
-				totalSize += size
-				mu.Unlock()
-			}(dir.node, dir.path)
-		}
-
-		wg.Wait()
-	}
-
-	currNode.Size = totalSize
-	return currNode.Size
+	// Calculate total size of directories after all files are processed
+	// This will be done in a separate pass after all scanning is complete
 }
 
 // sortTree sorts the entire tree after it's been built
@@ -133,11 +117,6 @@ func sortTree(node *Node) {
 	for _, child := range node.Children {
 		sortTree(child)
 	}
-}
-
-// Legacy function kept for compatibility (now calls concurrent version)
-func buildTreeDfs(path string, currNode *Node, app *application.App) Size {
-	return buildTreeConcurrent(path, currNode, app)
 }
 
 const oneByte = 1000
