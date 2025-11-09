@@ -10,12 +10,84 @@ let pathToElementMap = new Map();
 let pathToRectangleMap = new Map();
 let rootNode = null; // Store root for redrawing
 
+// Offscreen canvas for performance
+let offscreenCanvas = null;
+let offscreenCtx = null;
+
+// Spatial grid for fast hit detection
+let spatialGrid = null;
+
+// Mouse event throttling
+let rafId = null;
+let lastMousePos = { x: 0, y: 0 };
+
+// Spatial Grid class for O(1) hit detection
+class SpatialGrid {
+    constructor(width, height, cellSize = 50) {
+        this.cellSize = cellSize;
+        this.cols = Math.ceil(width / cellSize);
+        this.rows = Math.ceil(height / cellSize);
+        this.grid = Array(this.rows).fill(null).map(() =>
+            Array(this.cols).fill(null).map(() => [])
+        );
+    }
+
+    insert(rect) {
+        // Calculate which cells this rectangle overlaps
+        const startCol = Math.floor(rect.x1 / this.cellSize);
+        const endCol = Math.floor(rect.x2 / this.cellSize);
+        const startRow = Math.floor(rect.y1 / this.cellSize);
+        const endRow = Math.floor(rect.y2 / this.cellSize);
+
+        for (let row = startRow; row <= endRow && row < this.rows; row++) {
+            for (let col = startCol; col <= endCol && col < this.cols; col++) {
+                if (row >= 0 && col >= 0) {
+                    this.grid[row][col].push(rect);
+                }
+            }
+        }
+    }
+
+    query(x, y) {
+        const col = Math.floor(x / this.cellSize);
+        const row = Math.floor(y / this.cellSize);
+
+        if (row >= 0 && row < this.rows && col >= 0 && col < this.cols) {
+            return this.grid[row][col];
+        }
+        return [];
+    }
+
+    clear() {
+        for (let row = 0; row < this.rows; row++) {
+            for (let col = 0; col < this.cols; col++) {
+                this.grid[row][col] = [];
+            }
+        }
+    }
+}
+
+// Hash function for path-based colors
+function hashString(str) {
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+        hash = ((hash << 5) - hash) + str.charCodeAt(i);
+        hash = hash & hash;
+    }
+    return Math.abs(hash);
+}
+
 window.walkDirectory = () => {
     DirectoryService.WalkDirectory().then((treeMap) => {
         // Clear previous state
         currentSelectedPath = null;
         pathToElementMap.clear();
         pathToRectangleMap.clear();
+
+        // Clear spatial grid
+        if (spatialGrid) {
+            spatialGrid.clear();
+        }
 
         // Store root node for redrawing
         rootNode = treeMap;
@@ -68,7 +140,7 @@ function renderTreeNode(node, parentElement, isRoot = false) {
         toggle.textContent = isRoot ? '▼' : '▶';
         toggle.onclick = (e) => {
             e.stopPropagation();
-            toggleFolder(li, toggle);
+            toggleFolder(li, toggle, node);
         };
         itemDiv.appendChild(toggle);
     } else {
@@ -100,37 +172,85 @@ function renderTreeNode(node, parentElement, isRoot = false) {
 
     li.appendChild(itemDiv);
 
-    // Add children
+    // Lazy rendering: only render children for root or when expanded
     if (hasChildren) {
-        const childUl = document.createElement('ul');
-        const validChildren = node.Children.filter(child => child && child.Size > 0);
-
-        // Sort children: folders first, then by size
-        validChildren.sort((a, b) => {
-            const aIsFolder = a.Children && a.Children.length > 0;
-            const bIsFolder = b.Children && b.Children.length > 0;
-
-            if (aIsFolder && !bIsFolder) return -1;
-            if (!aIsFolder && bIsFolder) return 1;
-            return b.Size - a.Size;
+        // Store node data for lazy rendering
+        li.dataset.nodeData = JSON.stringify({
+            hasChildren: true,
+            childCount: node.Children.length
         });
 
-        validChildren.forEach(child => {
-            renderTreeNode(child, childUl, false);
-        });
+        if (isRoot) {
+            // Render root children immediately
+            const childUl = document.createElement('ul');
+            const validChildren = node.Children.filter(child => child && child.Size > 0);
 
-        li.appendChild(childUl);
+            // Sort children: folders first, then by size
+            validChildren.sort((a, b) => {
+                const aIsFolder = a.Children && a.Children.length > 0;
+                const bIsFolder = b.Children && b.Children.length > 0;
+
+                if (aIsFolder && !bIsFolder) return -1;
+                if (!aIsFolder && bIsFolder) return 1;
+                return b.Size - a.Size;
+            });
+
+            // Use document fragment for better performance
+            const fragment = document.createDocumentFragment();
+            validChildren.forEach(child => {
+                renderTreeNode(child, fragment, false);
+            });
+            childUl.appendChild(fragment);
+            li.appendChild(childUl);
+            li.dataset.childrenRendered = 'true';
+        } else {
+            // Create empty ul as placeholder
+            const childUl = document.createElement('ul');
+            li.appendChild(childUl);
+            // Store children data for lazy rendering
+            li._nodeChildren = node.Children;
+        }
     }
 
     parentElement.appendChild(li);
 }
 
-function toggleFolder(li, toggle) {
+function toggleFolder(li, toggle, node) {
     if (li.classList.contains('tree-collapsed')) {
+        // Expanding - render children if not already rendered
+        if (!li.dataset.childrenRendered && li._nodeChildren) {
+            const childUl = li.querySelector('ul');
+            if (childUl) {
+                const validChildren = li._nodeChildren.filter(child => child && child.Size > 0);
+
+                // Sort children: folders first, then by size
+                validChildren.sort((a, b) => {
+                    const aIsFolder = a.Children && a.Children.length > 0;
+                    const bIsFolder = b.Children && b.Children.length > 0;
+
+                    if (aIsFolder && !bIsFolder) return -1;
+                    if (!aIsFolder && bIsFolder) return 1;
+                    return b.Size - a.Size;
+                });
+
+                // Use document fragment for better performance
+                const fragment = document.createDocumentFragment();
+                validChildren.forEach(child => {
+                    renderTreeNode(child, fragment, false);
+                });
+                childUl.appendChild(fragment);
+                li.dataset.childrenRendered = 'true';
+
+                // Clear stored data to free memory
+                delete li._nodeChildren;
+            }
+        }
+
         li.classList.remove('tree-collapsed');
         li.classList.add('tree-expanded');
         toggle.textContent = '▼';
     } else {
+        // Collapsing
         li.classList.remove('tree-expanded');
         li.classList.add('tree-collapsed');
         toggle.textContent = '▶';
@@ -145,13 +265,31 @@ function renderTreemap(root) {
     // Show canvas
     canvas.style.display = 'block';
 
-    // Clear canvas
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    // Draw treemap starting with vertical partitioning (axis = 0)
-    if (root && root.Size > 0) {
-        drawTreemap(root, 0, 0, canvas.width, canvas.height, 0, ctx, 0);
+    // Create offscreen canvas if needed
+    if (!offscreenCanvas) {
+        offscreenCanvas = document.createElement('canvas');
+        offscreenCanvas.width = canvas.width;
+        offscreenCanvas.height = canvas.height;
+        offscreenCtx = offscreenCanvas.getContext('2d');
     }
+
+    // Initialize spatial grid
+    spatialGrid = new SpatialGrid(canvas.width, canvas.height, 50);
+
+    // Clear both canvases
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    offscreenCtx.clearRect(0, 0, offscreenCanvas.width, offscreenCanvas.height);
+
+    // Clear old rectangle data
+    pathToRectangleMap.clear();
+
+    // Draw treemap to offscreen canvas
+    if (root && root.Size > 0) {
+        drawTreemap(root, 0, 0, canvas.width, canvas.height, 0, offscreenCtx, 0);
+    }
+
+    // Copy offscreen to visible canvas
+    ctx.drawImage(offscreenCanvas, 0, 0);
 
     // Add mouse move listener for tooltips
     setupTooltips(canvas, root);
@@ -229,70 +367,68 @@ function paintRectangle(x1, y1, x2, y2, color, ctx, node) {
     ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
 
     // Draw border for visual clarity
-    ctx.strokeStyle = '#333';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    // ctx.strokeStyle = '#333';
+    // ctx.lineWidth = 0;
+    // ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
 
-    // Store rectangle data for tooltip and selection (attach to canvas)
-    if (!ctx.canvas.rectangles) {
-        ctx.canvas.rectangles = [];
-    }
+    // Store rectangle data for tooltip and selection
     const rectData = {
         x1, y1, x2, y2,
         path: node.Path,
         size: node.Size
     };
-    ctx.canvas.rectangles.push(rectData);
+
+    // Add to spatial grid for fast lookup
+    if (spatialGrid) {
+        spatialGrid.insert(rectData);
+    }
 
     // Store in global map for selection
     pathToRectangleMap.set(node.Path, rectData);
 }
 
 function getColor(depth, path) {
-    // Generate color based on depth
-    // Use HSL for better color distribution
-    const hue = (depth * 137.5) % 360; // Golden angle for good distribution
-    const saturation = 60 + (depth % 3) * 10; // Vary saturation slightly
-    const lightness = 50 + (depth % 2) * 10; // Vary lightness slightly
+    // Hash the path for unique, consistent colors
+    const hash = hashString(path);
 
-    // Check if it's a file or directory based on path
+    // Use hash for hue (0-360) - ensures different paths get different colors
+    const hue = hash % 360;
+
+    // Higher saturation for vibrant colors (75-95%)
+    const saturation = 75 + (hash % 20);
+
+    // Better lightness distribution (45-70%)
+    const baseLightness = 45 + ((hash >> 8) % 25);
+
+    // Files slightly lighter than directories for distinction
     const isFile = path && !path.endsWith('/');
-    const lightnessAdjust = isFile ? 10 : 0;
+    const lightness = baseLightness + (isFile ? 8 : 0);
 
-    return `hsl(${hue}, ${saturation}%, ${lightness + lightnessAdjust}%)`;
+    return `hsl(${hue}, ${saturation}%, ${lightness}%)`;
 }
 
 function setupTooltips(canvas, root) {
     const tooltip = document.getElementById('tooltip');
 
+    // Throttled mousemove handler using requestAnimationFrame
     canvas.addEventListener('mousemove', (e) => {
-        const rect = canvas.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
+        lastMousePos.x = e.clientX;
+        lastMousePos.y = e.clientY;
 
-        // Find which rectangle we're hovering over
-        if (canvas.rectangles) {
-            let found = false;
-            for (let i = canvas.rectangles.length - 1; i >= 0; i--) {
-                const r = canvas.rectangles[i];
-                if (x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2) {
-                    // Show tooltip
-                    tooltip.style.display = 'block';
-                    tooltip.style.left = (e.clientX + 10) + 'px';
-                    tooltip.style.top = (e.clientY + 10) + 'px';
-                    tooltip.innerHTML = `<strong>${r.path}</strong><br>Size: ${formatSize(r.size)}`;
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                tooltip.style.display = 'none';
-            }
+        if (!rafId) {
+            rafId = requestAnimationFrame(() => {
+                handleMouseMove(lastMousePos.x, lastMousePos.y, canvas, tooltip);
+                rafId = null;
+            });
         }
     });
 
     canvas.addEventListener('mouseleave', () => {
         tooltip.style.display = 'none';
+        if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+        }
     });
 
     // Add click handler for treemap selection
@@ -301,17 +437,45 @@ function setupTooltips(canvas, root) {
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
 
+        // Use spatial grid for fast lookup
+        const candidates = spatialGrid ? spatialGrid.query(x, y) : [];
+
         // Find which rectangle was clicked
-        if (canvas.rectangles) {
-            for (let i = canvas.rectangles.length - 1; i >= 0; i--) {
-                const r = canvas.rectangles[i];
-                if (x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2) {
-                    selectFromTreemap(r.path);
-                    break;
-                }
+        for (let i = candidates.length - 1; i >= 0; i--) {
+            const r = candidates[i];
+            if (x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2) {
+                selectFromTreemap(r.path);
+                break;
             }
         }
     });
+}
+
+// Separate mouse move handler for throttling
+function handleMouseMove(clientX, clientY, canvas, tooltip) {
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+
+    // Use spatial grid for O(1) lookup instead of O(n)
+    const candidates = spatialGrid ? spatialGrid.query(x, y) : [];
+
+    let found = false;
+    for (let i = candidates.length - 1; i >= 0; i--) {
+        const r = candidates[i];
+        if (x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2) {
+            // Show tooltip
+            tooltip.style.display = 'block';
+            tooltip.style.left = (clientX + 10) + 'px';
+            tooltip.style.top = (clientY + 10) + 'px';
+            tooltip.innerHTML = `<strong>${r.path}</strong><br>Size: ${formatSize(r.size)}`;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        tooltip.style.display = 'none';
+    }
 }
 
 // Selection functions
@@ -370,18 +534,14 @@ function clearSelections() {
         }
     }
 
-    // Clear treemap selection by redrawing the entire treemap
-    if (rootNode) {
+    // Clear treemap selection by copying from offscreen canvas (fast!)
+    if (offscreenCanvas) {
         const canvas = document.getElementById('treemap');
         const ctx = canvas.getContext('2d');
 
-        // Clear and redraw
+        // Simply copy the offscreen canvas - no redrawing needed!
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        canvas.rectangles = []; // Clear rectangle data
-        pathToRectangleMap.clear(); // Clear the map
-
-        // Redraw treemap
-        drawTreemap(rootNode, 0, 0, canvas.width, canvas.height, 0, ctx, 0);
+        ctx.drawImage(offscreenCanvas, 0, 0);
     }
 }
 
@@ -389,10 +549,16 @@ function highlightTreemapRectangle(path) {
     const canvas = document.getElementById('treemap');
     const ctx = canvas.getContext('2d');
 
+    // First, copy from offscreen canvas to clear any previous highlight
+    if (offscreenCanvas) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(offscreenCanvas, 0, 0);
+    }
+
     const rect = pathToRectangleMap.get(path);
     if (rect) {
         // Draw a thick outline around the selected rectangle
-        ctx.strokeStyle = '#FFD700'; // Gold color
+        ctx.strokeStyle = '#000000ff'; // Gold color
         ctx.lineWidth = 4;
         ctx.strokeRect(rect.x1 + 2, rect.y1 + 2, rect.x2 - rect.x1 - 4, rect.y2 - rect.y1 - 4);
     }

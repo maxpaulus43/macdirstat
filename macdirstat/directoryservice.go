@@ -31,7 +31,7 @@ func (ds *DirectoryService) WalkDirectory() *Node {
 	if err != nil {
 		panic(err)
 	}
-	dir := filepath.Join(homeDir, "c")
+	dir := filepath.Join(homeDir)
 	root := walkPath(dir, ds.app)
 	return root
 }
