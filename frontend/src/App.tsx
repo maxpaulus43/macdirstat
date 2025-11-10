@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { DirectoryTree } from './components/DirectoryTree';
 import { Treemap } from './components/Treemap';
 import { DirectoryNode } from './types/directory';
-import { DirectoryService } from '@bindings/changeme';
+import { DirectoryService } from '@bindings/github.com/maxpaulus43/macdirstat';
 
 export function App() {
   const [data, setData] = useState<DirectoryNode | null>(null);
