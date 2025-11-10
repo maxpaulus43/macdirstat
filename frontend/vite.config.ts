@@ -17,7 +17,7 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      '@bindings': path.resolve(__dirname, './bindings'),
+      '@bindings': path.resolve(__dirname, './bindings/github.com/maxpaulus43/macdirstat/index'),
     },
   },
 });

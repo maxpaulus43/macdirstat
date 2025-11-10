@@ -1,8 +1,4 @@
-export interface DirectoryNode {
-  Path: string;
-  Size: number;
-  Children?: DirectoryNode[];
-}
+import { Node } from "@bindings/"
 
 export interface Rectangle {
   x1: number;
@@ -20,13 +16,13 @@ export interface SelectionState {
 }
 
 export interface TreemapProps {
-  data: DirectoryNode | null;
+  data: Node | null;
   selectedPath: string | null;
   onSelect: (path: string) => void;
 }
 
 export interface DirectoryTreeProps {
-  data: DirectoryNode | null;
+  data: Node | null;
   selectedPath: string | null;
   onSelect: (path: string) => void;
 }

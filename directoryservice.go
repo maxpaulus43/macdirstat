@@ -22,13 +22,11 @@ type Node struct {
 	Children []*Node
 }
 
-func (ds *DirectoryService) WalkDirectory() *Node {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		panic(err)
+func (ds *DirectoryService) WalkDirectory(path string) *Node {
+	if len(path) == 0 {
+		panic("Path Cannot be empty")
 	}
-	dir := filepath.Join(homeDir, "c")
-	root := walkPath(dir)
+	root := walkPath(path)
 	return root
 }
 
