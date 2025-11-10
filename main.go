@@ -1,193 +1,75 @@
 package main
 
 import (
-	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"runtime"
-	"slices"
-	"strings"
-	"sync"
+	"embed"
+	_ "embed"
+	"log"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// workerPool manages a fixed number of worker goroutines
-type workerPool struct {
-	taskQueue chan func()
-	wg        sync.WaitGroup
-}
+// Wails uses Go's `embed` package to embed the frontend files into the binary.
+// Any files in the frontend/dist folder will be embedded into the binary and
+// made available to the frontend.
+// See https://pkg.go.dev/embed for more information.
 
-// NewWorkerPool creates a new worker pool with the specified number of workers
-func NewWorkerPool(numWorkers int) *workerPool {
-	pool := &workerPool{
-		taskQueue: make(chan func()),
-	}
+//go:embed all:frontend/dist
+var assets embed.FS
 
-	// Start worker goroutines
-	for i := 0; i < numWorkers; i++ {
-		go pool.worker()
-	}
-
-	return pool
-}
-
-// worker processes tasks from the queue
-func (p *workerPool) worker() {
-	for task := range p.taskQueue {
-		task()
-	}
-}
-
-// submit adds a task to the worker pool (non-blocking with goroutine)
-func (p *workerPool) submit(task func()) {
-	p.wg.Add(1)
-	go func() { // this goroutine is non-blocking, we can submit as many tasks as we want with no fear of deadlock
-		p.taskQueue <- (func() {
-			defer p.wg.Done()
-			task()
-		})
-	}()
-}
-
-// wait blocks until all submitted tasks are complete
-func (p *workerPool) wait() {
-	p.wg.Wait()
-}
-
-// shutdown closes the task queue and waits for workers to finish
-func (p *workerPool) shutdown() {
-	close(p.taskQueue)
-}
-
-type Size int64
-
-type Node struct {
-	Size     Size
-	Path     string
-	Children []*Node
-}
-
+// main function serves as the application's entry point. It initializes the application, creates a window,
+// and starts a goroutine that emits a time-based event every second. It subsequently runs the application and
+// logs any error that might occur.
 func main() {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		panic(err)
-	}
-	dir := filepath.Join(homeDir, "c")
-	root := walkPath(dir)
-	fmt.Println(root)
-}
 
-func walkPath(path string) *Node {
-	root := &Node{Path: path, Size: 0, Children: []*Node{}}
-
-	// Create a global worker pool with a fixed number of workers
-	numWorkers := runtime.NumCPU()
-	pool := NewWorkerPool(numWorkers)
-
-	// Start the initial scan
-	pool.submit(func() {
-		buildTreeConcurrent(root, pool)
+	// Create a new Wails application by providing the necessary options.
+	// Variables 'Name' and 'Description' are for application metadata.
+	// 'Assets' configures the asset server with the 'FS' variable pointing to the frontend files.
+	// 'Bind' is a list of Go struct instances. The frontend has access to the methods of these instances.
+	// 'Mac' options tailor the application when running an macOS.
+	app := application.New(application.Options{
+		Name:        "macdirstat",
+		Description: "A demo of using raw HTML & CSS",
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(assets),
+		},
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: true,
+		},
 	})
 
-	// Wait for all tasks to complete
-	pool.wait()
-	pool.shutdown()
+	app.RegisterService(application.NewService(&DirectoryService{}))
 
-	// Calculate sizes bottom-up after all scanning is complete
-	calculateSizes(root)
-
-	// Sort the entire tree after building
-	sortTree(root)
-
-	return root
-}
-
-// calculateSizes computes directory sizes bottom-up after scanning
-func calculateSizes(node *Node) Size {
-	var total Size = node.Size // Start with file size
-
-	for _, child := range node.Children {
-		total += calculateSizes(child)
-	}
-
-	node.Size = total
-	return total
-}
-
-func buildTreeConcurrent(currNode *Node, pool *workerPool) {
-	childFiles, err := os.ReadDir(currNode.Path)
-	if err != nil {
-		// Handle error gracefully instead of panicking
-		return
-	}
-
-	// Pre-allocate children slice if we know the size
-	currNode.Children = make([]*Node, 0, len(childFiles))
-
-	for _, file := range childFiles {
-		childPath := filepath.Join(currNode.Path, file.Name())
-		childNode := &Node{Path: childPath, Size: 0, Children: []*Node{}}
-		currNode.Children = append(currNode.Children, childNode)
-
-		if file.IsDir() {
-			pool.submit(func() {
-				buildTreeConcurrent(childNode, pool)
-			})
-		} else {
-			// Process files synchronously
-			stat, err := os.Lstat(childPath)
-			if err != nil || file.Type() == fs.ModeSymlink {
-				continue
-			}
-			childNode.Size = Size(stat.Size())
-		}
-	}
-}
-
-// sortTree sorts the entire tree after it's been built
-func sortTree(node *Node) {
-	if len(node.Children) == 0 {
-		return
-	}
-
-	// Sort children by size (largest first)
-	slices.SortFunc(node.Children, func(a *Node, b *Node) int {
-		return int(b.Size - a.Size)
+	// Create a new window with the necessary options.
+	// 'Title' is the title of the window.
+	// 'Mac' options tailor the window when running on macOS.
+	// 'BackgroundColour' is the background colour of the window.
+	// 'URL' is the URL that will be loaded into the webview.
+	app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title: "MacDirStat",
+		Mac: application.MacWindow{
+			InvisibleTitleBarHeight: 50,
+			Backdrop:                application.MacBackdropTranslucent,
+			TitleBar:                application.MacTitleBarHiddenInset,
+		},
+		BackgroundColour: application.NewRGB(27, 38, 54),
+		URL:              "/",
 	})
 
-	// Recursively sort all children
-	for _, child := range node.Children {
-		sortTree(child)
+	// Create a goroutine that emits an event containing the current time every second.
+	// The frontend can listen to this event and update the UI accordingly.
+	// go func() {
+	// 	for {
+	// 		now := time.Now().Format(time.RFC1123)
+	// 		app.Event.Emit("time", now)
+	// 		time.Sleep(time.Second)
+	// 	}
+	// }()
+
+	// Run the application. This blocks until the application has been exited.
+	err := app.Run()
+
+	// If an error occurred while running the application, log it and exit.
+	if err != nil {
+		log.Fatal(err)
 	}
 }
-
-const oneByte = 1000
-
-func (s Size) String() string {
-	if s < oneByte {
-		return fmt.Sprintf("%.1fB", float64(s))
-	} else if s < oneByte*oneByte {
-		return fmt.Sprintf("%.1fKB", float64(s)/oneByte)
-	} else if s < oneByte*oneByte*oneByte {
-		return fmt.Sprintf("%.1fMB", float64(s)/oneByte/oneByte)
-	} else {
-		return fmt.Sprintf("%.1fGB", float64(s)/oneByte/oneByte/oneByte)
-	}
-}
-
-func (n *Node) String() string {
-	return buildNodeString(n, 0)
-}
-func buildNodeString(n *Node, level int) string {
-	builder := strings.Builder{}
-	indent := ""
-	for range level {
-		indent += "    "
-	}
-	builder.WriteString(fmt.Sprintf("%v%v %v\n", indent, n.Path, n.Size))
-	for _, child := range n.Children {
-		builder.WriteString(buildNodeString(child, level+1))
-	}
-	return builder.String()
-}
-
