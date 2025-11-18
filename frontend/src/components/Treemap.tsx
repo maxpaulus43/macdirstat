@@ -1,8 +1,15 @@
 import { useRef, useEffect, useState } from 'react';
-import { TreemapProps, Rectangle } from '../types/directory';
+import { Rectangle } from '../types/directory';
 import { drawTreemap } from '../utils/treemap';
 import { SpatialGrid } from '../utils/spatialGrid';
 import { formatSize } from '../utils/formatters';
+import { Node } from '@bindings';
+
+export interface TreemapProps {
+  data: Node | null;
+  selectedPath: string | null;
+  onSelect: (path: string) => void;
+}
 
 export function Treemap({ data, selectedPath, onSelect }: TreemapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -10,7 +17,7 @@ export function Treemap({ data, selectedPath, onSelect }: TreemapProps) {
   const spatialGridRef = useRef<SpatialGrid | null>(null);
   const pathToRectangleMapRef = useRef<Map<string, Rectangle>>(new Map());
   const rafIdRef = useRef<number | null>(null);
-  
+
   const [tooltip, setTooltip] = useState<{
     visible: boolean;
     x: number;

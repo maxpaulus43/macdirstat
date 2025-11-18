@@ -1,5 +1,3 @@
-import { Node } from "@bindings/"
-
 export interface Rectangle {
   x1: number;
   y1: number;
@@ -15,14 +13,4 @@ export interface SelectionState {
   pathToRectangleMap: Map<string, Rectangle>;
 }
 
-export interface TreemapProps {
-  data: Node | null;
-  selectedPath: string | null;
-  onSelect: (path: string) => void;
-}
 
-export interface DirectoryTreeProps {
-  data: Node | null;
-  selectedPath: string | null;
-  onSelect: (path: string) => void;
-}

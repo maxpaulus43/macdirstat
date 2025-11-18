@@ -1,9 +1,9 @@
 import { useRef, useEffect, useState, useMemo } from 'react';
-import { DirectoryTreeProps, DirectoryNode } from '../types/directory';
 import { formatSize } from '../utils/formatters';
+import { Node } from '@bindings';
 
 interface TreeNodeProps {
-  node: DirectoryNode;
+  node: Node;
   selectedPath: string | null;
   onSelect: (path: string) => void;
   expandedPaths: Set<string>;
@@ -20,10 +20,11 @@ function TreeNode({ node, selectedPath, onSelect, expandedPaths, onToggle, isRoo
   // Sort and filter children
   const sortedChildren = useMemo(() => {
     if (!node.Children) return [];
-    
+
     const validChildren = node.Children.filter(child => child && child.Size > 0);
-    
+
     return validChildren.sort((a, b) => {
+      if (!a || !b) return 0;
       const aIsFolder = a.Children && a.Children.length > 0;
       const bIsFolder = b.Children && b.Children.length > 0;
 
@@ -76,7 +77,7 @@ function TreeNode({ node, selectedPath, onSelect, expandedPaths, onToggle, isRoo
       {hasChildren && isExpanded && (
         <ul>
           {sortedChildren.map((child) => (
-            <TreeNode
+            child && <TreeNode
               key={child.Path}
               node={child}
               selectedPath={selectedPath}
@@ -89,6 +90,12 @@ function TreeNode({ node, selectedPath, onSelect, expandedPaths, onToggle, isRoo
       )}
     </li>
   );
+}
+
+export interface DirectoryTreeProps {
+  data: Node | null;
+  selectedPath: string | null;
+  onSelect: (path: string) => void;
 }
 
 export function DirectoryTree({ data, selectedPath, onSelect }: DirectoryTreeProps) {
@@ -105,18 +112,18 @@ export function DirectoryTree({ data, selectedPath, onSelect }: DirectoryTreePro
   useEffect(() => {
     if (selectedPath && data) {
       const pathsToExpand = new Set(expandedPaths);
-      
+
       // Find all parent paths
       const parts = selectedPath.split('/');
       let currentPath = '';
-      
+
       for (const part of parts) {
         currentPath = currentPath ? `${currentPath}/${part}` : part;
         if (currentPath && currentPath !== selectedPath) {
           pathsToExpand.add(currentPath);
         }
       }
-      
+
       setExpandedPaths(pathsToExpand);
     }
   }, [selectedPath, data]);

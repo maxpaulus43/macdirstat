@@ -8,10 +8,10 @@ export function App() {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [path, setPath] = useState<string | null>(null);
+  const [path, setPath] = useState<string>("/Users/maxpaulu/c");
 
   const handleScan = async () => {
-    if (!path) return;
+    if (!path.length) return;
 
     setIsLoading(true);
     setError(null);
@@ -35,11 +35,11 @@ export function App() {
   return (
     <div className="flex flex-col items-center justify-center">
       <div className="max-w-7xl mx-auto p-8 text-center">
-        <input type="text" className="bg-white text-black" onInput={(e) => {
+        <input type="text" className="bg-white text-black" value={path} onInput={(e) => {
           setPath(e.currentTarget.value);
         }} />
         <button
-          className="w-[60px] h-[30px] leading-[30px] rounded-[3px] border-none ml-5 px-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed bg-[#f9f9f9] hover:bg-gradient-to-t hover:from-[#cfd9df] hover:to-[#e2ebf0] text-[#333333]"
+          className="rounded-[3px] ml-5 px-3 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed bg-[#f9f9f9] hover:bg-gradient-to-t hover:from-[#cfd9df] hover:to-[#e2ebf0] text-[#333333]"
           onClick={handleScan}
           disabled={isLoading}
         >

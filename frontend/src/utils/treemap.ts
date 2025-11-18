@@ -1,9 +1,154 @@
-import { DirectoryNode, Rectangle } from '../types/directory';
+import { Node } from '@bindings';
+import { Rectangle } from '../types/directory';
 import { getColor } from './formatters';
 import { SpatialGrid } from './spatialGrid';
 
+/**
+ * Calculate the worst (maximum) aspect ratio for a row of rectangles
+ * Based on the formula from the paper:
+ * worst(R, w) = max(w² * r_max / s², s² / (w² * r_min))
+ */
+function worst(row: Node[], width: number): number {
+  if (row.length === 0) return Infinity;
+
+  const sum = row.reduce((acc, node) => acc + node.Size, 0);
+  const rMin = Math.min(...row.map(node => node.Size));
+  const rMax = Math.max(...row.map(node => node.Size));
+
+  const w2 = width * width;
+  const s2 = sum * sum;
+
+  return Math.max((w2 * rMax) / s2, s2 / (w2 * rMin));
+}
+
+/**
+ * Layout a row of rectangles along the shortest side
+ */
+function layoutRow(
+  row: Node[],
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  ctx: CanvasRenderingContext2D,
+  depth: number,
+  spatialGrid: SpatialGrid,
+  pathToRectangleMap: Map<string, Rectangle>
+): { x: number; y: number; width: number; height: number } {
+  const sum = row.reduce((acc, node) => acc + node.Size, 0);
+
+  // Determine if we're laying out horizontally or vertically
+  // If width is the shortest side, we lay out vertically (rectangles stack in the y direction)
+  // If height is the shortest side, we lay out horizontally (rectangles stack in the x direction)
+  const layoutVertically = width <= height;
+
+  let offset = 0;
+
+  for (const node of row) {
+    const ratio = node.Size / sum;
+
+    let x1: number, y1: number, x2: number, y2: number;
+
+    if (layoutVertically) {
+      // Layout vertically - rectangles span the width and stack in height
+      const rectHeight = ratio * height;
+      x1 = x;
+      y1 = y + offset;
+      x2 = x + width;
+      y2 = y + offset + rectHeight;
+      offset += rectHeight;
+    } else {
+      // Layout horizontally - rectangles span the height and stack in width
+      const rectWidth = ratio * width;
+      x1 = x + offset;
+      y1 = y;
+      x2 = x + offset + rectWidth;
+      y2 = y + height;
+      offset += rectWidth;
+    }
+
+    // Paint this rectangle
+    const color = getColor(depth, node.Path);
+    paintRectangle(x1, y1, x2, y2, color, ctx, node, spatialGrid, pathToRectangleMap);
+
+    // Recursively draw children if any
+    if (node.Children && node.Children.length > 0) {
+      const validChildren = node.Children.filter((child): child is Node => child !== null && child.Size > 0);
+      if (validChildren.length > 0) {
+        squarify(validChildren, [], x1, y1, x2 - x1, y2 - y1, ctx, depth + 1, spatialGrid, pathToRectangleMap);
+      }
+    }
+  }
+
+  // Return the remaining rectangle (not used in current implementation)
+  return { x: 0, y: 0, width: 0, height: 0 };
+}
+
+/**
+ * Squarified treemap algorithm
+ * Recursively subdivides a rectangle to minimize aspect ratios
+ */
+function squarify(
+  children: Node[],
+  row: Node[],
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  ctx: CanvasRenderingContext2D,
+  depth: number,
+  spatialGrid: SpatialGrid,
+  pathToRectangleMap: Map<string, Rectangle>
+): void {
+  if (children.length === 0) {
+    if (row.length > 0) {
+      // Layout remaining row
+      layoutRow(row, x, y, width, height, ctx, depth, spatialGrid, pathToRectangleMap);
+    }
+    return;
+  }
+
+  const shortestSide = Math.min(width, height);
+  const child = children[0];
+
+  if (row.length === 0) {
+    // Start new row with first child
+    squarify(children.slice(1), [child], x, y, width, height, ctx, depth, spatialGrid, pathToRectangleMap);
+  } else {
+    const currentWorst = worst(row, shortestSide);
+    const newRow = [...row, child];
+    const newWorst = worst(newRow, shortestSide);
+
+    if (currentWorst >= newWorst) {
+      // Adding child improves or maintains aspect ratio, add to current row
+      squarify(children.slice(1), newRow, x, y, width, height, ctx, depth, spatialGrid, pathToRectangleMap);
+    } else {
+      // Adding child worsens aspect ratio, layout current row and start new one
+      const rowSum = row.reduce((acc, node) => acc + node.Size, 0);
+      const totalSum = children.reduce((acc, node) => acc + node.Size, rowSum);
+      const rowRatio = rowSum / totalSum;
+
+      const layoutVertically = width <= height;
+
+      if (layoutVertically) {
+        // Layout vertically - row takes up some height, remaining rectangle is below
+        const rowHeight = rowRatio * height;
+        layoutRow(row, x, y, width, rowHeight, ctx, depth, spatialGrid, pathToRectangleMap);
+        // Continue with remaining rectangle below
+        squarify(children, [], x, y + rowHeight, width, height - rowHeight, ctx, depth, spatialGrid, pathToRectangleMap);
+      } else {
+        // Layout horizontally - row takes up some width, remaining rectangle is to the right
+        const rowWidth = rowRatio * width;
+        layoutRow(row, x, y, rowWidth, height, ctx, depth, spatialGrid, pathToRectangleMap);
+        // Continue with remaining rectangle to the right
+        squarify(children, [], x + rowWidth, y, width - rowWidth, height, ctx, depth, spatialGrid, pathToRectangleMap);
+      }
+    }
+  }
+}
+
 export function drawTreemap(
-  node: DirectoryNode,
+  node: Node,
   x1: number,
   y1: number,
   x2: number,
@@ -28,52 +173,25 @@ export function drawTreemap(
   }
 
   // Filter out null children and children with zero size
-  const validChildren = node.Children.filter(child => child && child.Size > 0);
+  const validChildren = node.Children.filter((child): child is Node => child !== null && child.Size > 0);
 
   if (validChildren.length === 0) {
     return;
   }
 
-  // Calculate width/height along the current axis
-  const width = axis === 0 ? (x2 - x1) : (y2 - y1);
-
-  // Current position along the axis
-  let currentPos = axis === 0 ? x1 : y1;
-
-  // Process each child
-  for (let i = 0; i < validChildren.length; i++) {
-    const child = validChildren[i];
-
-    // Calculate the size of this partition
-    const childRatio = child.Size / node.Size;
-    const partitionSize = childRatio * width;
-
-    // Calculate next position
-    const nextPos = currentPos + partitionSize;
-
-    // Create rectangle for this child (rotated 90 degrees)
-    let childX1: number, childY1: number, childX2: number, childY2: number;
-
-    if (axis === 0) {
-      // Vertical partitioning
-      childX1 = currentPos;
-      childY1 = y1;
-      childX2 = nextPos;
-      childY2 = y2;
-    } else {
-      // Horizontal partitioning
-      childX1 = x1;
-      childY1 = currentPos;
-      childX2 = x2;
-      childY2 = nextPos;
-    }
-
-    // Recurse with flipped axis
-    drawTreemap(child, childX1, childY1, childX2, childY2, 1 - axis, ctx, depth + 1, spatialGrid, pathToRectangleMap);
-
-    // Move to next position
-    currentPos = nextPos;
-  }
+  // Use squarified algorithm to layout children
+  squarify(
+    validChildren,
+    [],
+    x1,
+    y1,
+    x2 - x1,
+    y2 - y1,
+    ctx,
+    depth + 1,
+    spatialGrid,
+    pathToRectangleMap
+  );
 }
 
 function paintRectangle(
@@ -83,7 +201,7 @@ function paintRectangle(
   y2: number,
   color: string,
   ctx: CanvasRenderingContext2D,
-  node: DirectoryNode,
+  node: Node,
   spatialGrid: SpatialGrid,
   pathToRectangleMap: Map<string, Rectangle>
 ): void {
